@@ -153,9 +153,6 @@ async def webhook_watchdog():
 
 # ======================== Activity tracking ========================
 async def track_activity(update: Update, context: CallbackContext):
-    """Har qanday update da last_activity ni yangilaydi (cache bilan).
-    MUHIM: register_user_start CHAQIRILMAYDI — bu referal bug'iga olib keladi.
-    register_user_start faqat /start da chaqiriladi."""
     if not update.effective_user:
         return
     user = update.effective_user
@@ -175,7 +172,6 @@ async def track_activity(update: Update, context: CallbackContext):
 
 # ======================== Reklama ========================
 async def send_ad(bot, chat_id):
-    # Rate-limit — har bir foydalanuvchiga 1 soatda 1 marta
     now = time.time()
     last_sent = _ad_sent_cache.get(chat_id, 0)
     if now - last_sent < AD_SEND_INTERVAL:
@@ -211,26 +207,21 @@ async def send_ad(bot, chat_id):
 
 # ======================== URL YORDAMCHI ========================
 def build_channel_url(sub_type: str, identifier: str):
-    """Har xil formatdagi identifier'dan to'g'ri Telegram URL yasaydi."""
     if not identifier:
         return None
     ident = identifier.strip()
     if not ident:
         return None
 
-    # Allaqachon to'liq URL
     if ident.startswith("http://") or ident.startswith("https://"):
         return ident
 
-    # Invite link
     if "t.me/+" in ident or "joinchat" in ident:
         return f"https://{ident.lstrip('@')}"
 
-    # t.me/... bilan boshlanadigan
     if ident.startswith("t.me/"):
         return f"https://{ident}"
 
-    # @username yoki username
     if sub_type in ("telegram", "group", "bot"):
         username = ident.lstrip("@").split("/")[-1].split("?")[0]
         if not username:
@@ -250,11 +241,6 @@ def build_channel_url(sub_type: str, identifier: str):
 
 # ======================== Telegram a'zolik tekshiruvi ========================
 async def check_telegram_membership(bot, user_id, sub_data):
-    """
-    True  — a'zo
-    False — a'zo emas
-    None  — tekshirib bo'lmadi (xato / topilmadi)
-    """
     try:
         chat_id = None
         if sub_data.get("chat_id"):
@@ -291,7 +277,6 @@ async def check_telegram_membership(bot, user_id, sub_data):
 
         member = await bot.get_chat_member(chat_id=chat_id, user_id=user_id)
 
-        # ✅ TUZATILDI: restricted holati alohida
         if member.status == "restricted":
             return bool(getattr(member, "is_member", False))
         return member.status in ("member", "administrator", "creator")
@@ -309,9 +294,6 @@ async def check_telegram_membership(bot, user_id, sub_data):
 
 # ======================== Majburiy obuna interfeysi ========================
 async def show_mandatory_subs(update: Update, context: CallbackContext):
-    """Majburiy obunalar ro'yxatini ko'rsatadi.
-    Qaytaradi: True — hammasi bajarilgan, False — hali bajarilmagan."""
-    # callback_query ham qo'llab-quvvatlanadi
     if update.callback_query:
         message = update.callback_query.message
         user_id = update.callback_query.from_user.id
@@ -365,7 +347,6 @@ async def show_mandatory_subs(update: Update, context: CallbackContext):
     confirm_button = [[InlineKeyboardButton("✅ Obuna bo'ldim", callback_data="confirm_all_subs")]]
     reply_markup = InlineKeyboardMarkup(url_buttons + confirm_button)
 
-    # Eski xabarni o'chirish
     if "mandatory_msg_id" in context.user_data:
         try:
             await context.bot.delete_message(
@@ -395,7 +376,6 @@ async def check_and_handle_mandatory_subs(update: Update, context: CallbackConte
     cache_time_key = "sub_check_time"
     current_time = time.time()
 
-    # 30 soniyalik cache
     if cache_time_key in context.user_data:
         if current_time - context.user_data[cache_time_key] < 30:
             if context.user_data.get(cache_key, False):
@@ -430,7 +410,6 @@ async def check_and_handle_mandatory_subs(update: Update, context: CallbackConte
                         await set_user_completed_sub(user_id, sub["id"], False)
                     return (sub, False)
                 else:
-                    # None — tekshirib bo'lmadi, eski holatni saqlaymiz
                     return (sub, already_completed)
             else:
                 return (sub, already_completed)
@@ -473,8 +452,6 @@ async def confirm_all_subs_callback(update: Update, context: CallbackContext):
         print(f"query.answer xatosi: {e}")
 
     user_id = update.effective_user.id
-
-    # Cache ni tozalash — hoziroq tekshirilsin
     context.user_data.pop("sub_check_cache", None)
     context.user_data.pop("sub_check_time", None)
 
@@ -566,7 +543,6 @@ async def confirm_all_subs_callback(update: Update, context: CallbackContext):
         print(f"edit_message_text xatosi: {e}")
 
     context.user_data.pop("mandatory_msg_id", None)
-
     await start_after_subs(update, context)
 
 
@@ -757,7 +733,8 @@ async def addvideo_start(update: Update, context: CallbackContext):
     print(f"🎬 /addvideo boshlandi (admin: {update.effective_user.id})")
     await update.message.reply_text(
         "📹 <b>Videoni yuboring</b>\n\n"
-        "💡 Video yoki File sifatida yuboring.",
+        "💡 Video, File (katta fayl) yoki GIF sifatida yuboring.\n"
+        "💡 Kodni video caption'iga ham yozishingiz mumkin.",
         parse_mode="HTML"
     )
     return WAITING_FOR_VIDEO
@@ -770,12 +747,16 @@ async def addvideo_video(update: Update, context: CallbackContext):
     if msg.video:
         file_id = msg.video.file_id
         print(f"📹 Video qabul qilindi (video): {file_id[:20]}...")
-    elif msg.document and msg.document.mime_type and msg.document.mime_type.startswith("video/"):
+    elif msg.document:
+        # 1.68 GB kabi katta kinolar Document (File) bo'lib keladi, mime_type bo'lmaydi
         file_id = msg.document.file_id
         print(f"📹 Video qabul qilindi (document): {file_id[:20]}...")
     elif msg.animation:
         file_id = msg.animation.file_id
         print(f"📹 GIF qabul qilindi: {file_id[:20]}...")
+    elif msg.video_note:
+        file_id = msg.video_note.file_id
+        print(f"📹 Video note qabul qilindi: {file_id[:20]}...")
     else:
         await msg.reply_text(
             "❌ Iltimos, video fayl yuboring.\n\n"
@@ -785,12 +766,31 @@ async def addvideo_video(update: Update, context: CallbackContext):
         return WAITING_FOR_VIDEO
 
     context.user_data['file_id'] = file_id
+
+    # Agar video caption'ida kod bo'lsa — darhol qabul qilamiz
+    caption = (msg.caption or "").strip()
+    if caption:
+        code = caption.lstrip("/")
+        if code.isascii() and code.isdigit():
+            existing = await get_video(code)
+            if existing:
+                await msg.reply_text(
+                    f"⚠️ {code} kodi mavjud. Boshqa kod kiriting:"
+                )
+            else:
+                context.user_data['code'] = code
+                await msg.reply_text(
+                    f"✍️ Kod: <b>{code}</b>\n\nEndi tavsif yozing yoki /skip yuboring:",
+                    parse_mode="HTML"
+                )
+                return WAITING_FOR_DESCRIPTION
+
     await msg.reply_text("🔢 Kod kiriting (faqat raqamlar):")
     return WAITING_FOR_CUSTOM_CODE
 
 
 async def addvideo_wrong_file(update: Update, context: CallbackContext):
-    """Video o'rniga boshqa narsa yuborilsa."""
+    """Faqat matn yoki boshqa narsa yuborilsa."""
     await update.message.reply_text(
         "❌ Iltimos, video yuboring (Video yoki File sifatida)."
     )
@@ -1217,7 +1217,6 @@ async def main():
     global bot_application
     await init_db()
 
-    # Doimiy obunalarni qo'shish
     existing_subs = await list_mandatory_subscriptions()
     existing_identifiers = [s["identifier"] for s in existing_subs]
     for sub in PERMANENT_MANDATORY_SUBS:
@@ -1232,10 +1231,8 @@ async def main():
     bot_application = Application.builder().token(BOT_TOKEN).build()
     private_filter = filters.ChatType.PRIVATE
 
-    # Activity tracker (eng birinchi, group=-1)
     bot_application.add_handler(TypeHandler(Update, track_activity), group=-1)
 
-    # Asosiy komandalar
     bot_application.add_handler(CommandHandler("start", start, filters=private_filter))
     bot_application.add_handler(CommandHandler("admin", admin, filters=private_filter))
     bot_application.add_handler(CommandHandler("stats", stats, filters=private_filter))
@@ -1255,11 +1252,19 @@ async def main():
 
     # ======================== addvideo ConversationHandler ========================
     conv_handler = ConversationHandler(
-        entry_points=[CommandHandler("addvideo", addvideo_start, filters=private_filter)],
+        entry_points=[
+            CommandHandler("addvideo", addvideo_start, filters=private_filter),
+            # /addvideo bilan birga video kelsa ham darhol qabul qilish
+            MessageHandler(
+                (filters.VIDEO | filters.Document.ALL | filters.ANIMATION) & private_filter,
+                addvideo_video
+            )
+        ],
         states={
             WAITING_FOR_VIDEO: [
+                # Document.VIDEO o'rniga Document.ALL — katta fayllar mime_type'siz keladi
                 MessageHandler(
-                    (filters.VIDEO | filters.Document.VIDEO | filters.ANIMATION) & private_filter,
+                    (filters.VIDEO | filters.Document.ALL | filters.ANIMATION | filters.VIDEO_NOTE) & private_filter,
                     addvideo_video
                 ),
                 MessageHandler(
@@ -1399,7 +1404,6 @@ async def main():
     try:
         await server.serve()
     finally:
-        # Graceful shutdown
         try:
             await bot_application.shutdown()
             print("🛑 Bot to'g'ri to'xtatildi")
